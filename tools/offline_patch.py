@@ -1,0 +1,127 @@
+"""Patch level 'offline' untuk Fish Live: aset ikan dibundel di APK + HTTP dijawab lokal."""
+import re, shutil, sys
+from pathlib import Path
+
+def log(*a): print("[patch]", *a)
+
+OFFLINE_SMALI = """.class public Ldm/patch/Offline;
+.super Ljava/lang/Object;
+
+.method public static install(Landroid/content/Context;)V
+    .locals 8
+    :ts
+    invoke-static {}, Ldm/patch/Storage;->root()Ljava/io/File;
+    move-result-object v0
+    new-instance v1, Ljava/io/File;
+    const-string v2, ".fishlive"
+    invoke-direct {v1, v0, v2}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
+    invoke-virtual {v1}, Ljava/io/File;->mkdirs()Z
+    invoke-virtual {p0}, Landroid/content/Context;->getAssets()Landroid/content/res/AssetManager;
+    move-result-object v2
+    const-string v3, "fishlive"
+    invoke-virtual {v2, v3}, Landroid/content/res/AssetManager;->list(Ljava/lang/String;)[Ljava/lang/String;
+    move-result-object v3
+    array-length v4, v3
+    const/4 v5, 0x0
+    :loop
+    if-ge v5, v4, :te
+    aget-object v6, v3, v5
+    new-instance v7, Ljava/io/File;
+    invoke-direct {v7, v1, v6}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V
+    invoke-static {v2, v6, v7}, Ldm/patch/Offline;->copyOne(Landroid/content/res/AssetManager;Ljava/lang/String;Ljava/io/File;)V
+    add-int/lit8 v5, v5, 0x1
+    goto :loop
+    :te
+    return-void
+    :h
+    move-exception v0
+    return-void
+    .catch Ljava/lang/Exception; {:ts .. :te} :h
+.end method
+
+.method public static copyOne(Landroid/content/res/AssetManager;Ljava/lang/String;Ljava/io/File;)V
+    .locals 8
+    :ts
+    invoke-virtual {p2}, Ljava/io/File;->exists()Z
+    move-result v0
+    if-eqz v0, :copy
+    invoke-virtual {p2}, Ljava/io/File;->length()J
+    move-result-wide v0
+    const-wide/16 v2, 0x0
+    cmp-long v0, v0, v2
+    if-gtz v0, :te
+    :copy
+    const-string v0, "fishlive/"
+    invoke-virtual {v0, p1}, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    invoke-virtual {p0, v0}, Landroid/content/res/AssetManager;->open(Ljava/lang/String;)Ljava/io/InputStream;
+    move-result-object v4
+    new-instance v5, Ljava/io/FileOutputStream;
+    invoke-direct {v5, p2}, Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V
+    const/16 v0, 0x2000
+    new-array v6, v0, [B
+    :rd
+    invoke-virtual {v4, v6}, Ljava/io/InputStream;->read([B)I
+    move-result v7
+    if-lez v7, :rdend
+    const/4 v0, 0x0
+    invoke-virtual {v5, v6, v0, v7}, Ljava/io/OutputStream;->write([BII)V
+    goto :rd
+    :rdend
+    invoke-virtual {v5}, Ljava/io/FileOutputStream;->close()V
+    invoke-virtual {v4}, Ljava/io/InputStream;->close()V
+    :te
+    return-void
+    :h
+    move-exception v0
+    invoke-virtual {p2}, Ljava/io/File;->delete()Z
+    return-void
+    .catch Ljava/lang/Exception; {:ts .. :te} :h
+.end method
+"""
+
+# balasan sama dengan tools/mock_server.py: {"code":1,"msg":"ok","data":base64(08 00)}
+FAKE_JSON = '{\\"code\\":1,\\"msg\\":\\"ok\\",\\"data\\":\\"CAA=\\"}'
+
+ON_CREATE = re.compile(
+    r"(\.method [^\n]*onCreate\(Landroid/os/Bundle;\)V\n.*?)"
+    r"(\n[ \t]*invoke-super \{p0, p1\}, [^\n]*->onCreate\(Landroid/os/Bundle;\)V)", re.S)
+POST = re.compile(
+    r"(\.method [^\n]*\bpost\(Ljava/lang/String;(?:Ljava/util/List;|\[Lorg/apache/http/NameValuePair;)\)Ljava/lang/String;\n)"
+    r"(.*?)(\.end method)", re.S)
+
+def patch_offline(root: Path, assets, smali_dirs):
+    if not assets or not Path(assets).is_dir():
+        sys.exit("ERROR: level offline butuh --assets <folder_png>")
+    pngs = sorted(Path(assets).glob("*.png"))
+    if len(pngs) < 73: sys.exit("ERROR: aset ikan kurang: %d dari 73" % len(pngs))
+    dst = root / "assets" / "fishlive"; dst.mkdir(parents=True, exist_ok=True)
+    for f in pngs: shutil.copy2(f, dst / f.name)
+    log("%d aset ikan dibundel ke assets/fishlive" % len(pngs))
+
+    dirs = smali_dirs(root)
+    (dirs[0] / "dm" / "patch").mkdir(parents=True, exist_ok=True)
+    (dirs[0] / "dm" / "patch" / "Offline.smali").write_text(OFFLINE_SMALI, encoding="utf-8")
+
+    hit = 0
+    for d in dirs:
+        f = d / "com" / "baileyz" / "aquarium" / "MainActivity.smali"
+        if not f.exists(): continue
+        t = f.read_text(encoding="utf-8")
+        t2, k = ON_CREATE.subn(lambda m: m.group(1)
+            + "\n    invoke-static {p0}, Ldm/patch/Offline;->install(Landroid/content/Context;)V"
+            + m.group(2), t, count=1)
+        if k: f.write_text(t2, encoding="utf-8"); hit += 1
+    if not hit: sys.exit("ERROR: MainActivity.onCreate / invoke-super tidak cocok")
+    log("Offline.install dipasang di MainActivity.onCreate")
+
+    n = 0
+    for d in dirs:
+        f = d / "com" / "doodlemobile" / "gamecenter" / "net" / "DHttpClient.smali"
+        if not f.exists(): continue
+        t = f.read_text(encoding="utf-8")
+        t2, k = POST.subn(lambda m: m.group(1) + "    .locals 1\n    const-string v0, \"" + FAKE_JSON
+                          + "\"\n    return-object v0\n" + m.group(3), t)
+        if k: f.write_text(t2, encoding="utf-8"); n += k
+    if n != 2: sys.exit("ERROR: DHttpClient.post harusnya 2 method, ketemu %d" % n)
+    log("DHttpClient.post x2 dijawab lokal (tanpa jaringan)")
