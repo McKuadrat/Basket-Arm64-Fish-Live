@@ -1,7 +1,8 @@
 name: build-arm64
 on: [push, workflow_dispatch]
+
 jobs:
-  build:
+  native:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,3 +21,38 @@ jobs:
         with:
           name: lib-arm64-v8a
           path: build/*.so
+
+  apk:
+    needs: native
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        level: [base, noads, offline]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/download-artifact@v4
+        with: { name: lib-arm64-v8a, path: libs }
+      - name: Unduh apktool
+        run: curl -L -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar
+      - name: Bongkar APK
+        run: java -jar apktool.jar d -f -o work apk/fish-live.apk
+      - name: Patch (${{ matrix.level }})
+        run: python3 tools/patch_apk.py work libs --level ${{ matrix.level }} --assets fish_assets
+      - name: Rakit ulang
+        run: java -jar apktool.jar b -o unsigned.apk work
+      - name: Align + tanda tangan
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/zipalign -f -p 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore ks.jks -storepass android -keypass android \
+            -alias k -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=fishlive"
+          $BT/apksigner sign --ks ks.jks --ks-pass pass:android --key-pass pass:android \
+            --out fish-live-arm64-${{ matrix.level }}.apk aligned.apk
+          $BT/apksigner verify fish-live-arm64-${{ matrix.level }}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fish-live-arm64-${{ matrix.level }}
+          path: fish-live-arm64-${{ matrix.level }}.apk
