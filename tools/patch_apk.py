@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Patch hasil `apktool d` agar fish-live.apk jalan di arm64 modern.
 
-Pemakaian: patch_apk.py <folder_apktool> <folder_so_arm64> [--level base|noads|offline] [--assets DIR]
+Pemakaian: patch_apk.py <folder_apktool> <folder_so_arm64> [--level base|noads|offline|freebuy] [--assets DIR]
 
 base  : ganti lib 32-bit dengan arm64, targetSdk 28, cleartext + legacy storage,
         arahkan penyimpanan ke folder app (tanpa izin storage).
@@ -131,10 +131,13 @@ def main():
     patch_libs(root, sodir)
     pkg = patch_manifest(root)
     patch_storage(root, pkg)
-    if level in ("noads", "offline"): patch_noads(root)
-    if level == "offline":
+    if level in ("noads", "offline", "freebuy"): patch_noads(root)
+    if level in ("offline", "freebuy"):
         from offline_patch import patch_offline
         patch_offline(root, assets, smali_dirs)
+    if level == "freebuy":
+        from offline_patch import patch_freebuy
+        patch_freebuy(root, smali_dirs)
     log("selesai, level =", level)
 
 if __name__ == "__main__": main()

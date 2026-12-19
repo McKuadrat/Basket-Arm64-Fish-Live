@@ -163,3 +163,73 @@ def patch_offline(root: Path, assets, smali_dirs):
         if k: f.write_text(t2, encoding="utf-8"); n += k
     if n != 1: sys.exit("ERROR: MainActivity.checkNetwork tidak ketemu (%d)" % n)
     log("MainActivity.checkNetwork selalu true")
+
+
+# ---------------------------------------------------------------------------
+# Level 'freebuy': semua top up (beli koin/cash pakai uang asli) jadi gratis.
+# Alur asli: MainActivity$24.handleMessage -> IabHelper.launchPurchaseFlow (Google Play)
+#   -> $4.onIabPurchaseFinished -> consumeAsync -> $5.onConsumeFinished -> beri koin/cash.
+# Patch: panggilan launchPurchaseFlow diganti FreeBuy.buy(), yang langsung memanggil
+#   $5.onConsumeFinished dengan Purchase + IabResult(sukses) buatan sendiri.
+# ---------------------------------------------------------------------------
+FREEBUY_SMALI = """.class public Lcom/baileyz/aquarium/FreeBuy;
+.super Ljava/lang/Object;
+
+.method public static buy(Landroid/app/Activity;Ljava/lang/String;ILcom/doodlemobile/inapp/IabHelper$OnIabPurchaseFinishedListener;)V
+    .locals 8
+    :ts
+    check-cast p0, Lcom/baileyz/aquarium/MainActivity;
+    new-instance v0, Lcom/baileyz/aquarium/MainActivity$5;
+    invoke-direct {v0, p0}, Lcom/baileyz/aquarium/MainActivity$5;-><init>(Lcom/baileyz/aquarium/MainActivity;)V
+    new-instance v1, Lorg/json/JSONObject;
+    invoke-direct {v1}, Lorg/json/JSONObject;-><init>()V
+    const-string v2, "productId"
+    invoke-virtual {v1, v2, p1}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+    const-string v2, "orderId"
+    const-string v3, "FREE"
+    invoke-virtual {v1, v2, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+    invoke-virtual {v1}, Lorg/json/JSONObject;->toString()Ljava/lang/String;
+    move-result-object v1
+    new-instance v2, Lcom/doodlemobile/inapp/Purchase;
+    const-string v3, "inapp"
+    const-string v4, ""
+    invoke-direct {v2, v3, v1, v4}, Lcom/doodlemobile/inapp/Purchase;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+    new-instance v3, Lcom/doodlemobile/inapp/IabResult;
+    const/4 v4, 0x0
+    const-string v5, "OK"
+    invoke-direct {v3, v4, v5}, Lcom/doodlemobile/inapp/IabResult;-><init>(ILjava/lang/String;)V
+    invoke-virtual {v0, v2, v3}, Lcom/baileyz/aquarium/MainActivity$5;->onConsumeFinished(Lcom/doodlemobile/inapp/Purchase;Lcom/doodlemobile/inapp/IabResult;)V
+    :te
+    return-void
+    :h
+    move-exception v0
+    return-void
+    .catch Ljava/lang/Exception; {:ts .. :te} :h
+.end method
+"""
+
+LAUNCH = re.compile(
+    r"invoke-virtual/range \{([vp])(\d+) \.\. ([vp])(\d+)\}, Lcom/doodlemobile/inapp/IabHelper;->launchPurchaseFlow"
+    r"\(Landroid/app/Activity;Ljava/lang/String;ILcom/doodlemobile/inapp/IabHelper\$OnIabPurchaseFinishedListener;Ljava/lang/String;\)V")
+
+def patch_freebuy(root: Path, smali_dirs):
+    dirs = smali_dirs(root)
+    pkgdir = dirs[0] / "com" / "baileyz" / "aquarium"
+    pkgdir.mkdir(parents=True, exist_ok=True)
+    (pkgdir / "FreeBuy.smali").write_text(FREEBUY_SMALI, encoding="utf-8")
+    n = 0
+    def sub(m):
+        if m.group(1) != m.group(3) or int(m.group(4)) - int(m.group(2)) != 5:
+            sys.exit("ERROR: bentuk range launchPurchaseFlow tak terduga: " + m.group(0))
+        a = int(m.group(2))
+        return ("invoke-static/range {%s%d .. %s%d}, Lcom/baileyz/aquarium/FreeBuy;->buy("
+                "Landroid/app/Activity;Ljava/lang/String;ILcom/doodlemobile/inapp/IabHelper$OnIabPurchaseFinishedListener;)V"
+                % (m.group(1), a + 1, m.group(1), a + 4))
+    for d in dirs:
+        f = d / "com" / "baileyz" / "aquarium" / "MainActivity$24.smali"
+        if not f.exists(): continue
+        t = f.read_text(encoding="utf-8")
+        t2, k = LAUNCH.subn(sub, t)
+        if k: f.write_text(t2, encoding="utf-8"); n += k
+    if n != 1: sys.exit("ERROR: launchPurchaseFlow di MainActivity$24 harusnya 1 panggilan, ketemu %d" % n)
+    log("freebuy: pembelian Google Play diganti FreeBuy.buy (top up gratis)")
