@@ -80,14 +80,34 @@ OFFLINE_SMALI = """.class public Ldm/patch/Offline;
 .end method
 """
 
-# Balasan sama dengan tools/mock_server.py: {"code":1,"msg":"ok","data":base64(08 00)}
+# Balasan default sama dengan tools/mock_server.py: {"code":1,"msg":"ok","data":base64(08 00)}.
+# Khusus api=LocalOnStartSession balasan membawa doodleid (field 3), kalau tidak game menyimpan
+# pemain dengan ID kosong dan tiap buka dianggap pemain baru (progres hilang).
 FAKE_JSON = '{"code":1,"msg":"ok","data":"CAA="}'
+SESSION_JSON = '{"code":1,"msg":"ok","data":"CAAaFUZJU0hMSVZFLU9GRkxJTkUtMDAwMQ=="}'
 
 FAKEHTTP_SMALI = """.class public Ldm/patch/FakeHttp;
 .super Ljava/lang/Object;
 
 .method public static execute(Lorg/apache/http/client/HttpClient;Lorg/apache/http/client/methods/HttpUriRequest;)Lorg/apache/http/HttpResponse;
-    .locals 6
+    .locals 8
+    const-string v6, "__DEFAULT__"
+    :ts
+    check-cast p1, Lorg/apache/http/HttpEntityEnclosingRequest;
+    invoke-interface {p1}, Lorg/apache/http/HttpEntityEnclosingRequest;->getEntity()Lorg/apache/http/HttpEntity;
+    move-result-object v0
+    invoke-static {v0}, Lorg/apache/http/util/EntityUtils;->toString(Lorg/apache/http/HttpEntity;)Ljava/lang/String;
+    move-result-object v0
+    const-string v1, "api=LocalOnStartSession"
+    invoke-virtual {v0, v1}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
+    move-result v0
+    if-eqz v0, :build
+    const-string v6, "__SESSION__"
+    :te
+    goto :build
+    :h
+    move-exception v0
+    :build
     new-instance v0, Lorg/apache/http/ProtocolVersion;
     const-string v1, "HTTP"
     const/4 v2, 0x1
@@ -99,13 +119,13 @@ FAKEHTTP_SMALI = """.class public Ldm/patch/FakeHttp;
     new-instance v0, Lorg/apache/http/message/BasicHttpResponse;
     invoke-direct {v0, v3}, Lorg/apache/http/message/BasicHttpResponse;-><init>(Lorg/apache/http/StatusLine;)V
     new-instance v1, Lorg/apache/http/entity/StringEntity;
-    const-string v2, "%s"
     const-string v3, "UTF-8"
-    invoke-direct {v1, v2, v3}, Lorg/apache/http/entity/StringEntity;-><init>(Ljava/lang/String;Ljava/lang/String;)V
+    invoke-direct {v1, v6, v3}, Lorg/apache/http/entity/StringEntity;-><init>(Ljava/lang/String;Ljava/lang/String;)V
     invoke-virtual {v0, v1}, Lorg/apache/http/message/BasicHttpResponse;->setEntity(Lorg/apache/http/HttpEntity;)V
     return-object v0
+    .catch Ljava/lang/Exception; {:ts .. :te} :h
 .end method
-""" % FAKE_JSON.replace('"', '\\"')
+""".replace("__DEFAULT__", FAKE_JSON.replace('"', '\\"')).replace("__SESSION__", (SESSION_JSON).replace('"', '\\"'))
 
 ON_CREATE = re.compile(
     r"(\.method [^\n]*onCreate\(Landroid/os/Bundle;\)V\n.*?)"
