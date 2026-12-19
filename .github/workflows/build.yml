@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        level: [base, noads, offline]
+        level: [base, noads, offline, freebuy]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
