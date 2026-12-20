@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Patch hasil `apktool d` agar fish-live.apk jalan di arm64 modern.
 
-Pemakaian: patch_apk.py <folder_apktool> <folder_so_arm64> [--level base|noads|offline|freebuy] [--assets DIR]
+Pemakaian: patch_apk.py <folder_apktool> <folder_so_arm64> [--level base|noads|offline|freebuy|spy] [--assets DIR]
 
 base  : ganti lib 32-bit dengan arm64, targetSdk 28, cleartext + legacy storage,
         arahkan penyimpanan ke folder app (tanpa izin storage).
@@ -9,6 +9,8 @@ noads : base + matikan init Unity Ads / AppLovin / Facebook (server-nya sudah ma
         SDK lama rawan crash di Android baru).
 offline: noads + 73 aset ikan dibundel di APK (disalin otomatis saat game dibuka) + semua
         panggilan HTTP ke server game dijawab lokal. Butuh: --assets <folder_png>
+spy   : offline + Remote Spy (server refleksi 127.0.0.1:8765 di dalam game; dex-nya
+        disisipkan oleh tools/spy_build.py setelah apktool b)
 """
 import re, shutil, sys
 from pathlib import Path
@@ -131,10 +133,13 @@ def main():
     patch_libs(root, sodir)
     pkg = patch_manifest(root)
     patch_storage(root, pkg)
-    if level in ("noads", "offline", "freebuy"): patch_noads(root)
-    if level in ("offline", "freebuy"):
+    if level in ("noads", "offline", "freebuy", "spy"): patch_noads(root)
+    if level in ("offline", "freebuy", "spy"):
         from offline_patch import patch_offline
         patch_offline(root, assets, smali_dirs)
+    if level == "spy":
+        from spy_patch import patch_spy
+        patch_spy(root, smali_dirs)
     if level == "freebuy":
         from offline_patch import patch_freebuy
         patch_freebuy(root, smali_dirs)
