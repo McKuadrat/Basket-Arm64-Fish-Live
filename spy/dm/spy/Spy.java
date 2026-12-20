@@ -56,6 +56,7 @@ public final class Spy {
     // ------------------------------------------------------------------ server
 
     public static synchronized void start(Context c) {
+        if (c instanceof android.app.Activity) SpyUi.attach((android.app.Activity) c);
         if (started) return;
         started = true;
         app = c.getApplicationContext() != null ? c.getApplicationContext() : c;
@@ -187,7 +188,7 @@ public final class Spy {
         return sb.toString();
     }
 
-    private static String exec(String line) {
+    static String exec(String line) {
         try {
             List<String> t = tokens(line);
             if (t.isEmpty()) return "";
